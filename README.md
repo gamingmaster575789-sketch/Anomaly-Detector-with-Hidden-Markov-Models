@@ -1,52 +1,69 @@
-# Real-Time Anomaly Detection with Hidden Markov Models (HMM)
+# Sensor Anomaly Detection with Hidden Markov Models
 
-A real-time anomaly detection pipeline designed to identify unusual patterns and operational faults in streaming machine sensor data using.
-## 📌 Overview
-Industrial sensors generate continuous, sequential data governed by underlying operational states (e.g., *Idle*, *Normal Load*, *Peak Load*). This project models normal system dynamics using a Gaussian HMM and monitors incoming test streams via a sliding window. Whenever the log-likelihood of a data window drops below a calibrated threshold, the system flags an anomaly in real time.
+This project builds a real-time anomaly detector for sequential machine sensor data using Gaussian Hidden Markov Models (`hmmlearn`). The model is trained on normal operating data, calibrated using the training log-likelihood distribution, and applied to a continuous test stream with a sliding window.
 
-## 🚀 Key Features
-* **Synthetic Sensor Simulation:** Generates realistic multi-regime time-series data with configurable noise and injected anomalies (e.g., sudden spikes, regime shifts, stuck sensors).
-* **Probabilistic State Modeling:** Trains a Gaussian HMM to capture hidden state transitions and emission distributions.
-* **Automated Threshold Calibration:** Establishes baseline log-likelihood distributions on clean validation data to minimize false positives.
-* **Low-Latency Stream Processing:** Uses a fixed-size sliding buffer (`collections.deque`) for real-time sequence scoring.
+## Project Structure
 
-## 🛠️ Tech Stack
-* **Language:** Python 3.x
-* **Core Libraries:** `hmmlearn`, `numpy`, `scipy`, `matplotlib`
-
-## 📂 Project Structure
 ```text
-├── data/               # Simulated training and test sensor streams
+├── main.py                     # Runs data generation, model selection, detection, and plots
+├── requirements.txt            # Python dependencies
+├── pyproject.toml              # Pytest configuration
 ├── src/
-│   ├── simulator.py    # Synthetic machine sensor data generator
-│   ├── model.py        # HMM training and threshold calibration
-│   └── detector.py     # Real-time sliding window inference loop
-├── notebooks/          # Exploratory analysis and visualization
-├── requirements.txt    # Project dependencies
-└── README.md
+│   ├── data_generator.py       # Simulates 3-regime normal vibration data + 3 fault events
+│   ├── hmm_detector.py         # GaussianHMM wrapper, BIC/AIC selection, and sliding window
+│   └── visualize.py            # Plots model selection curves and detected anomaly regions
+├── tests/
+│   └── test_hmm_detector.py    # Unit tests for data generation, model selection, and detection
+├── data/                       # Generated CSV files (train_normal, val_normal, test_stream)
+└── outputs/                    # Saved plots and evaluation metrics (results.json)
 ```
 
-## ⚙️ Installation & Usage
+## Setup & Usage
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com
-   cd hmm-anomaly-detection
-   ```
+Create/activate a virtual environment and install dependencies:
 
-2. **Install dependencies:**
-   ```bash
-   pip install -r requirements.txt
-   ```
+```bash
+pip install -r requirements.txt
+```
 
-3. **Run the pipeline:**
-   ```bash
-   python src/detector.py
-   ```
+Run the full pipeline:
 
-## 📊 How It Works
-1. **Training:** A Gaussian HMM is fitted exclusively on normal operating sensor sequences using the Baum-Welch (EM) algorithm.
-2. **Calibration:** Normal sequences are segmented into windows of length $T$, and log-likelihoods are computed using the Forward algorithm. The anomaly threshold is set at the 1st percentile (or $\mu - 3\sigma$).
-3. **Streaming Inference:** As new sensor readings arrive, the sliding window updates and evaluates $\log P(O_{t-T+1:t} \mid \lambda)$. Readings below the threshold trigger an alert.
+```bash
+python main.py
+```
 
-## ⚖️ Practical Considerations
+Run unit tests:
+
+```bash
+pytest -v
+```
+
+## Model Selection & Rationale
+
+The simulated vibration sensor (`vibration_rms`) switches between three normal operating states (idle, nominal production, and peak load). To select the number of hidden states `K` without assuming it ahead of time, `select_best_hmm` evaluates `GaussianHMM` models with `K = 2, 3, 4, 5, 6` using 3 random restarts per `K`:
+
+| K | Free Params | Train Log-Likelihood | Val Log-Likelihood | AIC | BIC |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 7 | -1853.71 | -621.08 | 3721.41 | 3763.46 |
+| **3** | **14** | **839.75** | **219.65** | **-1651.50** | **-1567.42** |
+| 4 | 23 | 841.63 | 218.73 | -1637.26 | -1499.11 |
+| 5 | 34 | 849.30 | 204.25 | -1630.61 | -1426.39 |
+| 6 | 47 | 850.52 | 224.22 | -1607.03 | -1324.73 |
+
+`K = 3` achieves the lowest BIC (`-1567.42`) and AIC (`-1651.50`), with a large log-likelihood jump over `K = 2` and no meaningful gain from adding extra states (`K >= 4`). Therefore `K = 3` was chosen.
+
+## Sliding Window & Thresholding
+
+- Inputs are standardized with `StandardScaler` fit only on `train_normal`.
+- A rolling buffer of `W = 25` samples slides across the test stream one sample at a time, scoring each window by its average log-likelihood per step.
+- The anomaly threshold (`-1.3803`) is set to the **2nd percentile** of the normal training windows' log-likelihood distribution. Any window scoring below `-1.3803` is flagged as anomalous.
+
+## Results
+
+- **Window-level metrics:** Precision = `0.7359`, Recall = `0.7464`, F1 = `0.7411`, ROC-AUC = `0.8809`
+- **Event-level detection:** 3 / 3 injected faults detected:
+  - `Impact Spike Burst` (`280–330`): detected (2-sample delay)
+  - `Erratic Oscillation` (`700–790`): detected (11-sample delay)
+  - `Bearing Wear Drift` (`1120–1260`): detected (19-sample delay)
+
+Generated visualizations are saved to `outputs/model_selection.png` and `outputs/anomaly_detection.png`.
